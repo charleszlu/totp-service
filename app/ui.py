@@ -51,7 +51,7 @@ PAGE = """<!DOCTYPE html>
 <form id="add">
   <label for="name">Account name</label>
   <input id="name" autocomplete="off" placeholder="e.g. krisflyer" required>
-  <label for="seed">Seed (base32, from the enrolment QR code). Optional: leave blank to create the entry now and set the seed later.</label>
+  <label for="seed">Seed or otpauth:// link. A bare base32 seed works, and so does a full otpauth:// link pasted from Bitwarden; its digits, period and algorithm are picked up automatically. Optional: leave blank to create the entry now and set the seed later.</label>
   <input id="seed" autocomplete="off" placeholder="e.g. JBSWY3DPEHPK3PXP">
   <div class="row">
     <div>
@@ -198,6 +198,18 @@ $("add").addEventListener("submit", async ev => {
     say("Saved " + payload.name + ".");
     load();
   } catch (e) { say("Add failed: " + e.message, true); }
+});
+
+$("seed").addEventListener("change", () => {
+  const value = $("seed").value.trim();
+  if (!value.toLowerCase().startsWith("otpauth://")) return;
+  try {
+    const params = new URL(value).searchParams;
+    if (params.get("digits")) $("digits").value = params.get("digits");
+    if (params.get("period")) $("period").value = params.get("period");
+    const alg = params.get("algorithm");
+    if (alg) $("algorithm").value = alg.toUpperCase();
+  } catch (e) { /* not a parseable link; the server will report it */ }
 });
 
 $("load").onclick = load;
