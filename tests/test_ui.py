@@ -80,6 +80,26 @@ class UiTest(unittest.TestCase):
         self.assertEqual(len(data["code"]), 6)
         self.assertTrue(data["seed_set"])
 
+    def test_otpauth_uri_flow(self):
+        uri = ("otpauth://totp/Issuer:demo"
+               "?secret=JBSWY3DPEHPK3PXP&digits=8&period=60&algorithm=SHA256")
+        status, _, body = request("POST", self.base + "/accounts", TOKEN,
+                                  {"name": "fromuri", "seed": uri})
+        self.assertEqual(status, 201)
+        saved = json.loads(body)
+        self.assertTrue(saved["seed_set"])
+        self.assertEqual(saved["digits"], 8)
+        self.assertEqual(saved["period"], 60)
+        self.assertEqual(saved["algorithm"], "SHA256")
+        status, _, body = request("GET", self.base + "/codes/fromuri", TOKEN)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(json.loads(body)["code"]), 8)
+
+    def test_otpauth_without_secret_is_400(self):
+        status, _, _ = request("POST", self.base + "/accounts", TOKEN,
+                               {"name": "bad", "seed": "otpauth://totp/x?digits=6"})
+        self.assertEqual(status, 400)
+
     def test_add_and_read_code_flow(self):
         status, _, _ = request("POST", self.base + "/accounts", TOKEN,
                                {"name": "demo", "seed": "JBSWY3DPEHPK3PXP"})
