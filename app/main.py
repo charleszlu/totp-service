@@ -23,6 +23,10 @@ Endpoints (all except /health and the UI require
                                with another POST for the same name. Entries
                                without a seed report "code": null and
                                "seed_set": false from the /codes endpoints.
+                               The seed may be a full otpauth:// URI
+                               (Bitwarden's format); its parameters fill
+                               any of digits, period, algorithm that the
+                               request does not give.
   DELETE /accounts/<name>  -> removes an account
   GET    /codes/<name>     -> {"account": name, "code": "123456",
                                "expires_in": seconds}
@@ -39,7 +43,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
 from .store import Store
-from .totp import totp
+from .totp import expand_seed_input, totp
 from .ui import PAGE
 
 TOKEN = os.environ.get("API_TOKEN", "")
@@ -128,13 +132,19 @@ class Handler(BaseHTTPRequestHandler):
                 name = str(body["name"]).strip()
                 if not name or "/" in name:
                     raise ValueError("name must be non-empty and contain no '/'")
-                seed = body.get("seed")
+                seed_in = body.get("seed")
+                seed, digits, period, algorithm = expand_seed_input(
+                    str(seed_in) if seed_in is not None else None,
+                    digits=int(body["digits"]) if "digits" in body else None,
+                    period=int(body["period"]) if "period" in body else None,
+                    algorithm=str(body["algorithm"]) if "algorithm" in body else None,
+                )
                 saved = store.put(
                     name,
-                    str(seed) if seed is not None else None,
-                    digits=int(body.get("digits", 6)),
-                    period=int(body.get("period", 30)),
-                    algorithm=str(body.get("algorithm", "SHA1")),
+                    seed,
+                    digits=digits,
+                    period=period,
+                    algorithm=algorithm,
                 )
             except (KeyError, ValueError, TypeError) as exc:
                 return self._send(400, {"error": str(exc)})
