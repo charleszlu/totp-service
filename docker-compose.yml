@@ -1,0 +1,19 @@
+services:
+  totp:
+    # Replace with your Docker Hub image once published, e.g.
+    # image: yourname/totp-service:latest
+    build: .
+    image: totp-service:latest
+    container_name: totp-service
+    restart: unless-stopped
+    environment:
+      # Set a long random token. Every API call must present it.
+      API_TOKEN: "${API_TOKEN:?set API_TOKEN in a .env file next to this compose file}"
+    ports:
+      # Bind to the LAN address only, not every interface, where possible.
+      - "8765:8765"
+    volumes:
+      - totp-data:/data
+
+volumes:
+  totp-data:
