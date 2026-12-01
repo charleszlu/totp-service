@@ -80,6 +80,46 @@ class UiTest(unittest.TestCase):
         self.assertEqual(len(data["code"]), 6)
         self.assertTrue(data["seed_set"])
 
+    def test_name_only_create_without_token(self):
+        status, _, body = request("POST", self.base + "/accounts", None,
+                                  {"name": "openentry"})
+        self.assertEqual(status, 201)
+        data = json.loads(body)
+        self.assertTrue(data["created"])
+        self.assertFalse(data["seed_set"])
+        status, _, body = request("GET", self.base + "/codes/openentry", TOKEN)
+        self.assertEqual(status, 200)
+        self.assertIsNone(json.loads(body)["code"])
+
+    def test_name_only_create_never_touches_existing(self):
+        status, _, _ = request("POST", self.base + "/accounts", TOKEN,
+                               {"name": "keepseed", "seed": "JBSWY3DPEHPK3PXP"})
+        self.assertEqual(status, 201)
+        status, _, body = request("POST", self.base + "/accounts", None,
+                                  {"name": "keepseed"})
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertFalse(data["created"])
+        self.assertTrue(data["seed_set"])
+        status, _, body = request("GET", self.base + "/codes/keepseed", TOKEN)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(json.loads(body)["code"]), 6)
+
+    def test_unauthenticated_seed_is_rejected(self):
+        status, _, _ = request("POST", self.base + "/accounts", None,
+                               {"name": "sneak", "seed": "JBSWY3DPEHPK3PXP"})
+        self.assertEqual(status, 401)
+        status, _, body = request("GET", self.base + "/accounts", TOKEN)
+        self.assertNotIn("sneak", json.loads(body)["accounts"])
+
+    def test_unauthenticated_extra_fields_are_rejected(self):
+        status, _, _ = request("POST", self.base + "/accounts", None,
+                               {"name": "sneak2", "digits": 8})
+        self.assertEqual(status, 401)
+        status, _, _ = request("POST", self.base + "/accounts", None,
+                               {"name": "sneak3", "seed": None})
+        self.assertEqual(status, 401)
+
     def test_otpauth_uri_flow(self):
         uri = ("otpauth://totp/Issuer:demo"
                "?secret=JBSWY3DPEHPK3PXP&digits=8&period=60&algorithm=SHA256")
