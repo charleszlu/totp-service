@@ -41,6 +41,14 @@ docker run -d --name totp-service --restart unless-stopped \
   <dockerhub-user>/totp-service:latest
 ```
 
+## Browser UI
+
+Open `http://host:8765/` in a browser. Paste the API token, and you can
+add accounts (name plus base32 seed), watch the current codes count down,
+and delete accounts. The page itself holds no data: it calls the API with
+the token you paste, keeps the token only in the tab's session storage,
+and never displays seeds.
+
 ## API
 
 All examples use `TOKEN` for the API token.
