@@ -1,0 +1,143 @@
+"""TOTP code service.
+
+A tiny HTTP API that turns stored TOTP seeds into current codes.
+Seeds live in a JSON file on a mounted volume and never leave the service:
+callers only ever receive the current 6 digit code for an account.
+
+Environment:
+  API_TOKEN   Required. Bearer token every API call must present.
+              The service refuses to start without one.
+  DATA_FILE   Seed file path. Default /data/seeds.json
+  PORT        Listen port. Default 8765
+
+Endpoints (all except /health require "Authorization: Bearer <API_TOKEN>"):
+  GET    /health           -> {"status": "ok"}
+  GET    /accounts         -> {"accounts": ["name", ...]}
+  POST   /accounts         -> {"name": "...", "seed": "...", "digits": 6,
+                               "period": 30, "algorithm": "SHA1"}
+  DELETE /accounts/<name>  -> removes an account
+  GET    /codes/<name>     -> {"account": name, "code": "123456",
+                               "expires_in": seconds}
+  GET    /codes            -> {"codes": {name: code, ...}}
+
+Request logs record account names only, never seeds or codes.
+"""
+
+import hmac
+import json
+import os
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote, urlparse
+
+from .store import Store
+from .totp import totp
+
+TOKEN = os.environ.get("API_TOKEN", "")
+DATA_FILE = os.environ.get("DATA_FILE", "/data/seeds.json")
+PORT = int(os.environ.get("PORT", "8765"))
+
+store: Store  # set in main()
+
+
+def public_account(name: str, account: dict) -> dict:
+    code, remaining = totp(
+        account["seed"],
+        digits=account.get("digits", 6),
+        period=account.get("period", 30),
+        algorithm=account.get("algorithm", "SHA1"),
+    )
+    return {"account": name, "code": code, "expires_in": remaining}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):  # keep logs free of query strings
+        sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+    def _send(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _authorized(self) -> bool:
+        header = self.headers.get("Authorization", "")
+        expected = "Bearer " + TOKEN
+        return hmac.compare_digest(header, expected)
+
+    def _read_json(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        return json.loads(raw.decode("utf-8"))
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/health":
+            return self._send(200, {"status": "ok"})
+        if not self._authorized():
+            return self._send(401, {"error": "unauthorized"})
+        if path == "/accounts":
+            return self._send(200, {"accounts": store.names()})
+        if path == "/codes":
+            codes = {}
+            for name in store.names():
+                codes[name] = public_account(name, store.get(name))["code"]
+            return self._send(200, {"codes": codes})
+        if path.startswith("/codes/"):
+            name = unquote(path[len("/codes/"):])
+            account = store.get(name)
+            if account is None:
+                return self._send(404, {"error": "unknown account"})
+            return self._send(200, public_account(name, account))
+        return self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        if not self._authorized():
+            return self._send(401, {"error": "unauthorized"})
+        if path == "/accounts":
+            try:
+                body = self._read_json()
+                name = str(body["name"]).strip()
+                if not name or "/" in name:
+                    raise ValueError("name must be non-empty and contain no '/'")
+                saved = store.put(
+                    name,
+                    str(body["seed"]),
+                    digits=int(body.get("digits", 6)),
+                    period=int(body.get("period", 30)),
+                    algorithm=str(body.get("algorithm", "SHA1")),
+                )
+            except (KeyError, ValueError, TypeError) as exc:
+                return self._send(400, {"error": str(exc)})
+            return self._send(201, {"account": name, **saved})
+        return self._send(404, {"error": "not found"})
+
+    def do_DELETE(self):
+        path = urlparse(self.path).path
+        if not self._authorized():
+            return self._send(401, {"error": "unauthorized"})
+        if path.startswith("/accounts/"):
+            name = unquote(path[len("/accounts/"):])
+            if store.delete(name):
+                return self._send(200, {"deleted": name})
+            return self._send(404, {"error": "unknown account"})
+        return self._send(404, {"error": "not found"})
+
+
+def main() -> None:
+    global store
+    if not TOKEN:
+        sys.exit("API_TOKEN is not set; refusing to start")
+    store = Store(DATA_FILE)
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    print(f"totp-service listening on port {PORT}, data file {DATA_FILE}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
