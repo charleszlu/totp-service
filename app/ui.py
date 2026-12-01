@@ -47,12 +47,12 @@ PAGE = """<!DOCTYPE html>
 </table>
 <button id="refresh">Refresh codes</button>
 
-<h2>Add an account</h2>
+<h2>Add or update an account</h2>
 <form id="add">
   <label for="name">Account name</label>
   <input id="name" autocomplete="off" placeholder="e.g. krisflyer" required>
-  <label for="seed">Seed (base32, from the enrolment QR code)</label>
-  <input id="seed" autocomplete="off" placeholder="e.g. JBSWY3DPEHPK3PXP" required>
+  <label for="seed">Seed (base32, from the enrolment QR code). Optional: leave blank to create the entry now and set the seed later.</label>
+  <input id="seed" autocomplete="off" placeholder="e.g. JBSWY3DPEHPK3PXP">
   <div class="row">
     <div>
       <label for="digits">Digits</label>
@@ -107,9 +107,21 @@ function render() {
     const tr = document.createElement("tr");
     const tdName = document.createElement("td"); tdName.textContent = name;
     const tdCode = document.createElement("td"); tdCode.className = "code";
-    tdCode.textContent = codes[name].code;
     const tdSecs = document.createElement("td"); tdSecs.className = "secs";
     tdSecs.id = "secs-" + name;
+    if (codes[name].seed_set) {
+      tdCode.textContent = codes[name].code;
+    } else {
+      tdCode.textContent = "No seed set";
+      tdCode.className = "secs";
+      const input = document.createElement("input");
+      input.placeholder = "Paste seed"; input.autocomplete = "off";
+      input.style.width = "150px";
+      const setBtn = document.createElement("button");
+      setBtn.className = "del"; setBtn.textContent = "Set seed";
+      setBtn.onclick = () => setSeed(name, input.value);
+      tdSecs.append(input, setBtn);
+    }
     const tdDel = document.createElement("td");
     const btn = document.createElement("button");
     btn.className = "del"; btn.textContent = "Delete";
@@ -121,10 +133,21 @@ function render() {
   tick();
 }
 
+async function setSeed(name, seed) {
+  if (!seed.trim()) { say("Paste the seed first.", true); return; }
+  try {
+    await api("/accounts", { method: "POST",
+      body: JSON.stringify({ name: name, seed: seed.trim() }) });
+    say("Seed set for " + name + ".");
+    load();
+  } catch (e) { say("Set seed failed: " + e.message, true); }
+}
+
 function tick() {
   const now = Date.now() / 1000;
   let stale = false;
   for (const name of Object.keys(codes)) {
+    if (!codes[name].seed_set) continue;
     const left = Math.round(codes[name].expires_in - (now - codes[name].fetched_at));
     const el = $("secs-" + name);
     if (el) el.textContent = left + "s left";
@@ -138,7 +161,9 @@ async function loadCodes() {
   const next = {};
   for (const name of list.accounts) {
     const r = await api("/codes/" + encodeURIComponent(name));
-    next[name] = { code: r.code, expires_in: r.expires_in, fetched_at: Date.now() / 1000 };
+    next[name] = { code: r.code, expires_in: r.expires_in,
+                   seed_set: r.seed_set !== false,
+                   fetched_at: Date.now() / 1000 };
   }
   codes = next;
   render();
