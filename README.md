@@ -16,7 +16,10 @@ third party dependencies to audit.
   and never written to logs.
 - Every API call except `GET /health` requires
   `Authorization: Bearer <API_TOKEN>`. The service refuses to start if
-  `API_TOKEN` is not set.
+  `API_TOKEN` is not set. The single exception is creating a placeholder
+  entry with a name-only `POST /accounts` body, which stores no seed,
+  returns no code, and never alters an existing entry (see the API
+  section below).
 - Callers only ever receive the current code for an account. Codes expire
   within 30 seconds.
 - Run it on a private network only (LAN or VPN). Anyone who can call this
@@ -98,6 +101,15 @@ no seed stored; the entry then reports `"code": null` and
 `"seed_set": false`. Set the seed later by posting the same name with a
 seed, either from the browser UI or with another API call. This lets other
 apps create entries under names they choose, ready to be filled in.
+
+One call needs no token at all: a `POST /accounts` whose body holds only
+a name, like `{"name": "krisflyer"}`. It creates the placeholder when the
+name is new (201, `"created": true`) and changes nothing when the name
+already exists (200, `"created": false`), so it can never wipe or replace
+a stored seed. A body carrying a seed or any other field still gets a 401
+without the token, and so does every other endpoint. This exists so an
+app like a points tracker can register the account names it uses, while
+the owner fills the seeds in later from the browser UI.
 
 Get the current code:
 
