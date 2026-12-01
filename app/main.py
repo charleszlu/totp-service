@@ -10,8 +10,8 @@ Environment:
   DATA_FILE   Seed file path. Default /data/seeds.json
   PORT        Listen port. Default 8765
 
-Endpoints (all except /health and the UI require
-"Authorization: Bearer <API_TOKEN>"):
+Endpoints (all except /health, the UI, and one narrow POST case
+below require "Authorization: Bearer <API_TOKEN>"):
   GET    /  or /ui         -> browser UI (HTML; the page itself holds no
                                data and still needs the token for its calls)
   GET    /health           -> {"status": "ok"}
@@ -27,6 +27,12 @@ Endpoints (all except /health and the UI require
                                (Bitwarden's format); its parameters fill
                                any of digits, period, algorithm that the
                                request does not give.
+                               One exception needs no token: a body with
+                               only {"name": "..."} creates a placeholder
+                               when the name is new and changes nothing
+                               when it already exists. A name alone grants
+                               nothing; setting a seed and reading codes
+                               still need the token.
   DELETE /accounts/<name>  -> removes an account
   GET    /codes/<name>     -> {"account": name, "code": "123456",
                                "expires_in": seconds}
@@ -122,34 +128,63 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, public_account(name, account))
         return self._send(404, {"error": "not found"})
 
+    def _create_placeholder(self, body) -> None:
+        # The one unauthenticated write: a body holding only a name.
+        # It creates a seedless placeholder when the name is new and
+        # changes nothing when the name already exists, so it can never
+        # wipe or replace a stored seed. Anything beyond a bare name
+        # (a seed, digits, period, algorithm, extra keys) needs the token.
+        if not isinstance(body, dict) or set(body) != {"name"}:
+            return self._send(401, {"error": "unauthorized"})
+        raw_name = body["name"]
+        if not isinstance(raw_name, str):
+            return self._send(401, {"error": "unauthorized"})
+        name = raw_name.strip()
+        if not name or "/" in name:
+            return self._send(400, {"error": "name must be non-empty and contain no '/'"})
+        existing = store.get(name)
+        if existing is not None:
+            public = {k: v for k, v in existing.items() if k != "seed"}
+            public["seed_set"] = bool(existing.get("seed"))
+            return self._send(200, {"account": name, "created": False, **public})
+        saved = store.put(name, None)
+        return self._send(201, {"account": name, "created": True, **saved})
+
     def do_POST(self):
         path = urlparse(self.path).path
+        if path != "/accounts":
+            if not self._authorized():
+                return self._send(401, {"error": "unauthorized"})
+            return self._send(404, {"error": "not found"})
+        try:
+            body = self._read_json()
+        except ValueError:
+            if not self._authorized():
+                return self._send(401, {"error": "unauthorized"})
+            return self._send(400, {"error": "request body must be valid JSON"})
         if not self._authorized():
-            return self._send(401, {"error": "unauthorized"})
-        if path == "/accounts":
-            try:
-                body = self._read_json()
-                name = str(body["name"]).strip()
-                if not name or "/" in name:
-                    raise ValueError("name must be non-empty and contain no '/'")
-                seed_in = body.get("seed")
-                seed, digits, period, algorithm = expand_seed_input(
-                    str(seed_in) if seed_in is not None else None,
-                    digits=int(body["digits"]) if "digits" in body else None,
-                    period=int(body["period"]) if "period" in body else None,
-                    algorithm=str(body["algorithm"]) if "algorithm" in body else None,
-                )
-                saved = store.put(
-                    name,
-                    seed,
-                    digits=digits,
-                    period=period,
-                    algorithm=algorithm,
-                )
-            except (KeyError, ValueError, TypeError) as exc:
-                return self._send(400, {"error": str(exc)})
-            return self._send(201, {"account": name, **saved})
-        return self._send(404, {"error": "not found"})
+            return self._create_placeholder(body)
+        try:
+            name = str(body["name"]).strip()
+            if not name or "/" in name:
+                raise ValueError("name must be non-empty and contain no '/'")
+            seed_in = body.get("seed")
+            seed, digits, period, algorithm = expand_seed_input(
+                str(seed_in) if seed_in is not None else None,
+                digits=int(body["digits"]) if "digits" in body else None,
+                period=int(body["period"]) if "period" in body else None,
+                algorithm=str(body["algorithm"]) if "algorithm" in body else None,
+            )
+            saved = store.put(
+                name,
+                seed,
+                digits=digits,
+                period=period,
+                algorithm=algorithm,
+            )
+        except (KeyError, ValueError, TypeError) as exc:
+            return self._send(400, {"error": str(exc)})
+        return self._send(201, {"account": name, **saved})
 
     def do_DELETE(self):
         path = urlparse(self.path).path
