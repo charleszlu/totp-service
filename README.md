@@ -1,0 +1,93 @@
+# totp-service
+
+A tiny, dependency free HTTP service that turns stored TOTP seeds into
+current one-time codes (RFC 4226 / RFC 6238). It exists so an assistant can
+fetch the current code for an account at sign-in time without ever seeing
+or storing the seed itself.
+
+The service is a handful of Python standard library files. There are no
+third party dependencies to audit.
+
+## Security model
+
+- Seeds are entered directly into the service by the owner (API call or by
+  editing the data file). They are stored in one JSON file on a Docker
+  volume, kept at file mode 0600, and are never returned by any endpoint
+  and never written to logs.
+- Every API call except `GET /health` requires
+  `Authorization: Bearer <API_TOKEN>`. The service refuses to start if
+  `API_TOKEN` is not set.
+- Callers only ever receive the current code for an account. Codes expire
+  within 30 seconds.
+- Run it on a private network only (LAN or VPN). Anyone who can call this
+  service and also has an account password has full access to that account,
+  so protect the token like a password and only store seeds for accounts
+  where that trade off is acceptable. Never banking or primary email.
+
+## Run it
+
+```sh
+cp .env.example .env   # or create .env with API_TOKEN=<long random value>
+docker compose up -d
+```
+
+Or pull the published image:
+
+```sh
+docker run -d --name totp-service --restart unless-stopped \
+  -e API_TOKEN='<long random value>' \
+  -p 8765:8765 \
+  -v totp-data:/data \
+  <dockerhub-user>/totp-service:latest
+```
+
+## API
+
+All examples use `TOKEN` for the API token.
+
+Add an account (seed is the base32 secret from the TOTP setup, spaces and
+lowercase are fine):
+
+```sh
+curl -X POST http://host:8765/accounts \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name": "krisflyer", "seed": "JBSWY3DPEHPK3PXP"}'
+```
+
+Optional per account fields: `digits` (default 6), `period` (default 30),
+`algorithm` (default `SHA1`; also `SHA256`, `SHA512`).
+
+Get the current code:
+
+```sh
+curl http://host:8765/codes/krisflyer -H "Authorization: Bearer $TOKEN"
+# {"account": "krisflyer", "code": "123456", "expires_in": 17}
+```
+
+List account names (never seeds):
+
+```sh
+curl http://host:8765/accounts -H "Authorization: Bearer $TOKEN"
+```
+
+Remove an account:
+
+```sh
+curl -X DELETE http://host:8765/accounts/krisflyer \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+## Development
+
+```sh
+python3 -m unittest discover -s tests -v   # RFC 6238 test vectors
+API_TOKEN=dev PORT=8765 DATA_FILE=./data/seeds.json python3 -m app.main
+```
+
+## Publishing the image
+
+Pushing to `main` runs the GitHub Actions workflow: it runs the test
+vectors, then builds the image and pushes it to Docker Hub as
+`<DOCKERHUB_USERNAME>/totp-service:latest`. The workflow needs two
+repository secrets: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker
+Hub access token, not the account password).
