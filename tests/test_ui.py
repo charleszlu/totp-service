@@ -61,6 +61,25 @@ class UiTest(unittest.TestCase):
         status, _, _ = request("GET", self.base + "/accounts")
         self.assertEqual(status, 401)
 
+    def test_seedless_entry_then_set_seed(self):
+        status, _, body = request("POST", self.base + "/accounts", TOKEN,
+                                  {"name": "later"})
+        self.assertEqual(status, 201)
+        self.assertFalse(json.loads(body)["seed_set"])
+        status, _, body = request("GET", self.base + "/codes/later", TOKEN)
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertIsNone(data["code"])
+        self.assertFalse(data["seed_set"])
+        status, _, body = request("POST", self.base + "/accounts", TOKEN,
+                                  {"name": "later", "seed": "JBSWY3DPEHPK3PXP"})
+        self.assertEqual(status, 201)
+        self.assertTrue(json.loads(body)["seed_set"])
+        status, _, body = request("GET", self.base + "/codes/later", TOKEN)
+        data = json.loads(body)
+        self.assertEqual(len(data["code"]), 6)
+        self.assertTrue(data["seed_set"])
+
     def test_add_and_read_code_flow(self):
         status, _, _ = request("POST", self.base + "/accounts", TOKEN,
                                {"name": "demo", "seed": "JBSWY3DPEHPK3PXP"})
