@@ -41,6 +41,30 @@ docker run -d --name totp-service --restart unless-stopped \
   <dockerhub-user>/totp-service:latest
 ```
 
+## Behind Traefik (labels)
+
+To serve the UI and API at `https://totp.charleslu.net`, internal access
+only, the container joins the shared `common` network and carries these
+labels (matching the other internal services: `websecure` entrypoint and
+the `chain-noauth-local` middleware chain, which whitelists local IPs and
+adds security headers):
+
+```yaml
+    networks:
+      - common
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=common"
+      - "traefik.http.routers.totp.rule=Host(`totp.charleslu.net`)"
+      - "traefik.http.routers.totp.entrypoints=websecure"
+      - "traefik.http.routers.totp.tls=true"
+      - "traefik.http.routers.totp.middlewares=chain-noauth-local@file"
+      - "traefik.http.services.totp.loadbalancer.server.port=8765"
+```
+
+with `common` declared as an external network in the stack. A local DNS
+record for `totp.charleslu.net` must point at the Docker host.
+
 ## Browser UI
 
 Open `http://host:8765/` in a browser. Paste the API token, and you can
@@ -64,6 +88,12 @@ curl -X POST http://host:8765/accounts \
 
 Optional per account fields: `digits` (default 6), `period` (default 30),
 `algorithm` (default `SHA1`; also `SHA256`, `SHA512`).
+
+The `seed` itself is optional. Omit it to create a placeholder entry with
+no seed stored; the entry then reports `"code": null` and
+`"seed_set": false`. Set the seed later by posting the same name with a
+seed, either from the browser UI or with another API call. This lets other
+apps create entries under names they choose, ready to be filled in.
 
 Get the current code:
 
