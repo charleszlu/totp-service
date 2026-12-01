@@ -10,7 +10,10 @@ Environment:
   DATA_FILE   Seed file path. Default /data/seeds.json
   PORT        Listen port. Default 8765
 
-Endpoints (all except /health require "Authorization: Bearer <API_TOKEN>"):
+Endpoints (all except /health and the UI require
+"Authorization: Bearer <API_TOKEN>"):
+  GET    /  or /ui         -> browser UI (HTML; the page itself holds no
+                               data and still needs the token for its calls)
   GET    /health           -> {"status": "ok"}
   GET    /accounts         -> {"accounts": ["name", ...]}
   POST   /accounts         -> {"name": "...", "seed": "...", "digits": 6,
@@ -32,6 +35,7 @@ from urllib.parse import unquote, urlparse
 
 from .store import Store
 from .totp import totp
+from .ui import PAGE
 
 TOKEN = os.environ.get("API_TOKEN", "")
 DATA_FILE = os.environ.get("DATA_FILE", "/data/seeds.json")
@@ -64,6 +68,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_html(self, html: str) -> None:
+        body = html.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def _authorized(self) -> bool:
         header = self.headers.get("Authorization", "")
         expected = "Bearer " + TOKEN
@@ -78,6 +90,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/health":
             return self._send(200, {"status": "ok"})
+        if path in ("/", "/ui"):
+            return self._send_html(PAGE)
         if not self._authorized():
             return self._send(401, {"error": "unauthorized"})
         if path == "/accounts":
