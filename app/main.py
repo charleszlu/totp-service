@@ -18,6 +18,11 @@ Endpoints (all except /health and the UI require
   GET    /accounts         -> {"accounts": ["name", ...]}
   POST   /accounts         -> {"name": "...", "seed": "...", "digits": 6,
                                "period": 30, "algorithm": "SHA1"}
+                               The seed is optional: omit it to create a
+                               placeholder entry and set the seed later
+                               with another POST for the same name. Entries
+                               without a seed report "code": null and
+                               "seed_set": false from the /codes endpoints.
   DELETE /accounts/<name>  -> removes an account
   GET    /codes/<name>     -> {"account": name, "code": "123456",
                                "expires_in": seconds}
@@ -45,13 +50,17 @@ store: Store  # set in main()
 
 
 def public_account(name: str, account: dict) -> dict:
+    if not account.get("seed"):
+        return {"account": name, "code": None, "expires_in": 0,
+                "seed_set": False}
     code, remaining = totp(
         account["seed"],
         digits=account.get("digits", 6),
         period=account.get("period", 30),
         algorithm=account.get("algorithm", "SHA1"),
     )
-    return {"account": name, "code": code, "expires_in": remaining}
+    return {"account": name, "code": code, "expires_in": remaining,
+            "seed_set": True}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -119,9 +128,10 @@ class Handler(BaseHTTPRequestHandler):
                 name = str(body["name"]).strip()
                 if not name or "/" in name:
                     raise ValueError("name must be non-empty and contain no '/'")
+                seed = body.get("seed")
                 saved = store.put(
                     name,
-                    str(body["seed"]),
+                    str(seed) if seed is not None else None,
                     digits=int(body.get("digits", 6)),
                     period=int(body.get("period", 30)),
                     algorithm=str(body.get("algorithm", "SHA1")),
