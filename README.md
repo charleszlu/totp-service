@@ -78,7 +78,11 @@ and never displays seeds.
 All examples use `TOKEN` for the API token.
 
 Add an account (seed is the base32 secret from the TOTP setup, spaces and
-lowercase are fine):
+lowercase are fine). A full `otpauth://` URI also works anywhere a seed is
+accepted, in the API and in the browser UI: this is the format Bitwarden
+stores TOTP secrets in, and its `digits`, `period` and `algorithm`
+parameters are picked up automatically unless the request sets them
+explicitly:
 
 ```sh
 curl -X POST http://host:8765/accounts \
