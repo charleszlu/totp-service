@@ -13,7 +13,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from app.totp import hotp, totp  # noqa: E402
+from app.totp import expand_seed_input, hotp, parse_otpauth, totp  # noqa: E402
 
 
 def b32(ascii_seed: str) -> str:
@@ -63,6 +63,51 @@ class TotpVectors(unittest.TestCase):
 
     def test_hotp_counter(self):
         self.assertEqual(hotp(SEEDS["SHA1"], 1, digits=8), "94287082")
+
+
+class OtpauthParsing(unittest.TestCase):
+    def test_bare_seed_is_not_otpauth(self):
+        self.assertIsNone(parse_otpauth("JBSWY3DPEHPK3PXP"))
+
+    def test_full_uri(self):
+        parsed = parse_otpauth(
+            "otpauth://totp/Issuer:user%40example.com"
+            "?secret=JBSWY3DPEHPK3PXP&issuer=Issuer&algorithm=SHA256"
+            "&digits=8&period=60"
+        )
+        self.assertEqual(parsed["seed"], "JBSWY3DPEHPK3PXP")
+        self.assertEqual(parsed["digits"], 8)
+        self.assertEqual(parsed["period"], 60)
+        self.assertEqual(parsed["algorithm"], "SHA256")
+
+    def test_minimal_uri(self):
+        parsed = parse_otpauth("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP")
+        self.assertIsNone(parsed["digits"])
+        self.assertIsNone(parsed["algorithm"])
+
+    def test_missing_secret_rejected(self):
+        with self.assertRaises(ValueError):
+            parse_otpauth("otpauth://totp/x?digits=6")
+
+    def test_hotp_rejected(self):
+        with self.assertRaises(ValueError):
+            parse_otpauth("otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP&counter=1")
+
+    def test_expand_fills_from_uri_and_defaults(self):
+        seed, digits, period, algorithm = expand_seed_input(
+            "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=8")
+        self.assertEqual((seed, digits, period, algorithm),
+                         ("JBSWY3DPEHPK3PXP", 8, 30, "SHA1"))
+
+    def test_expand_explicit_values_win_over_uri(self):
+        _, digits, _, _ = expand_seed_input(
+            "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=8", digits=7)
+        self.assertEqual(digits, 7)
+
+    def test_expand_bare_seed_and_none(self):
+        self.assertEqual(expand_seed_input("JBSWY3DPEHPK3PXP"),
+                         ("JBSWY3DPEHPK3PXP", 6, 30, "SHA1"))
+        self.assertEqual(expand_seed_input(None), (None, 6, 30, "SHA1"))
 
 
 if __name__ == "__main__":
