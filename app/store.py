@@ -52,8 +52,8 @@ class Store:
             account = self.data["accounts"].get(name)
             return dict(account) if account else None
 
-    def put(self, name: str, seed: str, digits: int = 6, period: int = 30,
-            algorithm: str = "SHA1") -> dict:
+    def put(self, name: str, seed: str | None = None, digits: int = 6,
+            period: int = 30, algorithm: str = "SHA1") -> dict:
         algorithm = algorithm.upper()
         if algorithm not in ALGORITHMS:
             raise ValueError(f"algorithm must be one of {sorted(ALGORITHMS)}")
@@ -61,8 +61,14 @@ class Store:
             raise ValueError("digits must be between 4 and 10")
         if not (5 <= int(period) <= 300):
             raise ValueError("period must be between 5 and 300 seconds")
+        # A seed may be omitted (or blank) to create a placeholder entry;
+        # the seed is then set later with another put for the same name.
+        if seed is None or not str(seed).strip():
+            seed_value = None
+        else:
+            seed_value = normalize_seed(seed)
         account = {
-            "seed": normalize_seed(seed),
+            "seed": seed_value,
             "digits": int(digits),
             "period": int(period),
             "algorithm": algorithm,
@@ -70,7 +76,9 @@ class Store:
         with self.lock:
             self.data["accounts"][name] = account
             self._save()
-        return {k: v for k, v in account.items() if k != "seed"}
+        public = {k: v for k, v in account.items() if k != "seed"}
+        public["seed_set"] = seed_value is not None
+        return public
 
     def delete(self, name: str) -> bool:
         with self.lock:
