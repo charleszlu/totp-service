@@ -10,18 +10,24 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 object hashes, which actions/checkout
+      # cannot fetch (it requests the commit hash directly from the server).
+      # A plain clone of the branch works, so fetch the source that way.
+      - name: Fetch source
+        run: git clone --depth 1 --branch main https://github.com/${{ github.repository }}.git src
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
       - name: Run TOTP test vectors
+        working-directory: src
         run: python3 -m unittest discover -s tests -v
 
   build:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Fetch source
+        run: git clone --depth 1 --branch main https://github.com/${{ github.repository }}.git src
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
         with:
@@ -30,7 +36,7 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: src
           push: true
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/totp-service:latest
